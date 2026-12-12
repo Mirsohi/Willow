@@ -27,13 +27,29 @@ The scripts were written for a workspace where `code/` sits next to `results/`, 
 
 ## Reproducing the numbers
 
-The entry point `code/scout/willow_reproduce.py` runs no decoder. From the stored result files alone it re-derives the numbers of the paper in four layers: (L1) it re-runs the derivation and analysis scripts of `code/scout/` and `code/scout/submission/` and compares their outputs with the stored ones, (L2) it redraws the figures and compares them with the submitted ones, (L3) it regenerates the cells of the paper's tables, and (L4) it checks every number of the ledger `numbers.md` against the file and key that the ledger cites. Run it from the workspace root with the thread variables above set:
+The entry point `code/scout/willow_reproduce.py` runs no decoder. From the stored result files alone it re-derives the numbers of the paper in four layers: (L1) it re-runs the derivation and analysis scripts of `code/scout/` and `code/scout/submission/` and compares their outputs with the stored ones, (L2) it redraws the figures and compares them with the submitted ones, (L3) it regenerates the cells of the paper's tables, and (L4) it checks the numbers of the ledger `numbers.md` against the files and keys that the ledger cites. It checks the paper's numbers against their source files; values quoted from cited papers are not machine-checked. Run it from the workspace root with the thread variables above set:
 
 ```
 nice -n 10 python3 -I -B code/scout/willow_reproduce.py --out reproduce_out/
 ```
 
 The result files, the ledger, the manuscript sources, the analysis plans and the workspace's notes are not in this repository: they are in the data deposit ([DOI to be added]), whose root has the workspace's layout and holds `reproduce.py`, which checks the Python packages, sets the thread variables and runs the entry point with the submission's defaults.
+
+### Figure files and the figures of the submitted version
+
+The figure scripts keep their file names; the submitted version numbers the figures as follows.
+
+| file | figure | script |
+|---|---|---|
+| `fig1_gaps` | Fig. 1 | `code/scout/submission/sub_fig1_gaps.py` |
+| `fig2_forest_d5` | Fig. 2 | `code/scout/submission/sub_fig2_forest_d5.py` |
+| `fig3_calibration` | Fig. 3 | `code/scout/submission/sub_fig3_calibration.py` |
+| `fig4_calibration_vs_accuracy` | Fig. 4 | `code/scout/submission/sub_fig4_s4_s5.py` |
+| `figS4_lambda_d3d5` | Fig. S1 | `code/scout/submission/sub_fig4_s4_s5.py` |
+| `figS1_r10` | Fig. S2 | `code/scout/submission/sub_figS1_S2_S3.py` |
+| `figS2_syndrome_ll` | Fig. S3 | `code/scout/submission/sub_figS1_S2_S3.py` |
+| `figS5_decomposition` | Fig. S4 | `code/scout/submission/sub_fig4_s4_s5.py` |
+| `figS3_eps_d3` | Fig. S5 | `code/scout/submission/sub_figS1_S2_S3.py` |
 
 ## Analysis plans
 

@@ -9,8 +9,8 @@ has the same layout; its reproduce.py sets the thread variables and calls this f
         [--draft DIR] [--texts DIR] [--ledger FILE] [--table-map "ID=Table N.;..."] [--profile submission|draft93]
 
 Defaults: --draft manuscript/willow/submission/ (the folder of the submitted version: its figs/, its numbers.md and, in
---texts, its manuscript.md and supplement.md); --texts is the folder that holds the two assembled texts (default: --draft;
-before the SI is final, the assembled check build, manuscript/willow/submission/build_check/); --ledger is <draft>/numbers.md.
+--texts, its manuscript.md and supplement.md); --texts is the folder that holds the two assembled texts (default: <draft>/final/ if it
+holds them, else --draft; an earlier check build: manuscript/willow/submission/build_check/); --ledger is <draft>/numbers.md.
 --draft manuscript/willow/v2.0_draft/ runs draft 9.3 exactly as before (profile draft93, chosen from the folder's name or
 with --profile).
 
@@ -79,6 +79,10 @@ Submission (2026-12-12): default draft folder, ledger and texts are the submissi
 (code/scout/submission/sub_*.py) and L2 its figures (Figs. 1-4, S1-S5; PDFs by rendered page); L3 checks the submission's
 Tables 2-4 and takes a table-number mapping (--table-map, --texts); L4 reads the submission's ledger (draft 9.3's rows unchanged,
 and section 27's rows for the new numbers); footnote marks c and h after a number are ignored; draft 9.3 runs with --draft.
+Submission, final texts (2026-12-12): the default texts are <draft>/final/ (manuscript.md, supplement.md); L3's supplement
+specifications carry the submission's table numbers (S6, S7, S20, S21, S23, S25 for draft 9.3's S7, S8, S21, S20, S22, S24; S8
+for draft 9.3's main-text Table 4) and a new one for Table S22 (the 10^5-draw posterior); L2 names the figures by their numbers in
+the submitted version; L4 registers the sums of Q11 (M20's items, with Q10's 9.65).
 """
 import argparse
 import csv
@@ -293,7 +297,7 @@ class Tok:
 
 def tokens(text):
     """Numbers in a text cell: Tok with kind 'num', 'se' (the SE of a(b) notation) or 'context'."""
-    t = re.sub("[ᵖᵗˡʷᵃᶜʰ‡†]", " ", text.replace("\\|", "|"))
+    t = re.sub("[ᵖᵗˡʷᵃᶜʰⁿ‡†]", " ", text.replace("\\|", "|"))
     for r in STRIP_RES:
         t = r.sub(lambda m: " " * len(m.group(0)), t)
     out = []
@@ -1193,6 +1197,38 @@ def _t2_row(dec, d3=None, d5=None, floor=True):
     return _t3_row(dec, d3, d5) + ([("A1R2X", "decoders>%s" % dec)] if floor else [])
 
 
+# the supplement's tables, draft 9.3's numbers -> the submission's (S2 and S3 of draft 9.3 went to the audit log, S4-S8 became
+# S3-S7, S21 and S20 swapped, S22-S24 became S23-S25; draft 9.3's main-text Table 4 is S8)
+SI_RENUM = {"Table S7.": "Table S6.", "Table S8.": "Table S7.", "Table S20.": "Table S21.", "Table S21.": "Table S20.",
+            "Table S22.": "Table S23.", "Table S24.": "Table S25."}
+
+# the submitted version's numbers of the figure files
+FIG_NUMBER = {"fig1_gaps": "Fig. 1", "fig2_forest_d5": "Fig. 2", "fig3_calibration": "Fig. 3",
+              "fig4_calibration_vs_accuracy": "Fig. 4", "figS4_lambda_d3d5": "Fig. S1", "figS1_r10": "Fig. S2",
+              "figS2_syndrome_ll": "Fig. S3", "figS5_decomposition": "Fig. S4", "figS3_eps_d3": "Fig. S5"}
+
+
+def _rows_as(rows, names, extra=None):
+    """The rows of a draft 9.3 specification under the submission's row labels; extra: {label: [more key specifications]}."""
+    out = []
+    for lab, spec in rows:
+        lab = names.get(lab, lab)
+        out.append((lab, spec + (extra or {}).get(lab, []) if spec is not None else spec))
+    return out
+
+
+# Table S8 (draft 9.3's main-text Table 4, restructured): the rows whose labels changed; the contraction's rows
+_S8_NAMES = {"frozen SE formula": "SE formula of the first plan", "one leaf left out": "one run left out",
+             "K2 (pre-specified)": "convergence check (pre-specified)"}
+_S8_EXTRA = {"clustered by patch": [("SB12", "rules>ruleA>cr1"), ("SB12", "rules>ruleA>cr2")],
+             "independent contraction with its extension": [("SB4", "runs>A|cells|draws100000_a0.5>"), ("SB4", "runs>A|pooled|draws100000_a0.5>")]}
+# Table S21 (draft 9.3's Table S20): the rows 'D1 u D1-9, ...' are the combined sample's, 'D1, ...' the first sample's
+_S21_NAMES = {}
+for _k in ("rule A, per cell", "rule A, pooled", "no exclusion, per cell", "no exclusion, pooled"):
+    _S21_NAMES["D1 \u222a D1-9, " + _k] = "combined, " + _k
+    _S21_NAMES["D1, " + _k] = "first sample, " + _k
+
+
 def _sub_tables():
     d93 = {(t[0], t[1]): t for t in TABLES_DRAFT}
     t5 = d93[("manuscript", "Table 5.")][3]
@@ -1225,8 +1261,15 @@ def _sub_tables():
             ("held-out m of the outcome refit", [("F1", "primary_m_D")]),
             ("matched syndrome refit", [("R4A", "matched_S_converged>errors>RL_vs_S")]),
         ]),
-    ] + [(t[1], t[0], t[1], t[2], t[3]) for t in TABLES_DRAFT if t[0] == "supplement"] \
-      + [("old Table 4", "supplement", None, d93[("manuscript", "Table 4.")][2], d93[("manuscript", "Table 4.")][3])]
+    ] + [(SI_RENUM[t[1]], t[0], SI_RENUM[t[1]], t[2],
+          _rows_as(t[3], _S21_NAMES) if SI_RENUM[t[1]] == "Table S21." else t[3])
+         for t in TABLES_DRAFT if t[0] == "supplement"] \
+      + [("Table S8.", "supplement", "Table S8.", d93[("manuscript", "Table 4.")][2],
+          _rows_as(d93[("manuscript", "Table 4.")][3], _S8_NAMES, _S8_EXTRA)),
+         ("Table S22.", "supplement", "Table S22.", [0], [
+             (name, [("SB4", "runs>%s>" % run)]) for name, run in (
+                 ("per cell (primary)", "A|cells|draws100000_a0.5"), ("per cell, Beta(1", "A|cells|draws100000_a1.0"),
+                 ("pooled, Beta(\u00bd", "A|pooled|draws100000_a0.5"), ("pooled, Beta(1", "A|pooled|draws100000_a1.0"))])]
 
 
 def _draft_tables():
@@ -2073,6 +2116,27 @@ DERIVED.update({
 # another stored 0.058 first
 DERIVED_FIRST["U13"] = [("R3 decoders.*.ruleA.patch_cluster.p_two_sided_t: Holm's step-down, Libra's adjusted p", 1.0, _holm_libra)]
 
+# Q11's sums: M20's printed items (the ends of its ranges and its single values, 12.84 pending being left out, as M20's
+# 'in all' does) and Q10's 9.65
+_M20_LOW = 38.9 + 7.2 + 31.7 + 1.2 + 19.81 + 2.10 + 2.24 + 8.49 + 2.12 + 0.48 + 27.47 + 0.5 + 0.24 + 82.85 + 0.85 + 3.86 + 1.8
+_M20_HIGH = 53.4 + 7.2 + 54.6 + 2.1 + 19.81 + 2.10 + 2.24 + 8.49 + 2.12 + 0.48 + 27.47 + 0.5 + 0.24 + 82.85 + 0.85 + 3.86 + 1.8
+DERIVED.update({"W%d" % i: [_LEVEL] for i in (1, 2, 4, 5, 6)})
+DERIVED.update({
+    "W20": [("the ceiling of u x 10,000 shots for u = %s%%" % u, (lambda u: lambda g: float(math.ceil(round(u * 1e4, 9))))(u / 100))
+            for u in (0.097, 0.129, 0.271)]
+           + [("u x 10,000 shots for u = %s%%" % u, (lambda u: lambda g: u / 100 * 1e4)(u)) for u in (0.097, 0.129, 0.271)]
+           + [("the shots per run", lambda g: 10000.0)],
+    "W21": [("Table S13: R_conf = 721/199.0 (ML(T-hat)) less 675/204.0 (ML(RL DEM))", lambda g: 721 / 199.0 - 675 / 204.0),
+            ("Table S13: 721/199.0", lambda g: 721 / 199.0), ("Table S13: 675/204.0", lambda g: 675 / 204.0)],
+})
+DERIVED.update({
+    "Q11": [("M20's items, lower ends (d = 3 38.9, fits 7.2, d = 5 31.7, d = 7 1.2, K2 19.81 + 2.10, entry 13 2.24, F1 8.49, V2 2.12, "
+             "V0 0.48, mech 27.47, in-sample 0.5, PR3 0.24 + 82.85, reservoir 0.85 + 3.86 + 1.8)", lambda g: _M20_LOW),
+            ("M20's items, upper ends (d = 3 53.4, d = 5 54.6, d = 7 2.1, the rest as above)", lambda g: _M20_HIGH),
+            ("M20's lower sum + Q10's 9.65", lambda g: _M20_LOW + 9.65),
+            ("M20's upper sum + Q10's 9.65", lambda g: _M20_HIGH + 9.65)],
+})
+
 
 def derived_first(g, rname, tk):
     """('PASS', detail) when one of DERIVED_FIRST's values for the row (its id exactly) meets the token at its
@@ -2409,8 +2473,10 @@ def layer2_submission(root, out, draft, results, reads):
         if rc != 0:
             say("FAIL  L2 %s exited %d (log %s)" % (script, rc, os.path.join(out, "logs", "subfig%d.log" % i)))
         for name in made:
-            compare_png(os.path.join(figs, name + ".png"), os.path.join(draft, "figs", name + ".png"), "%s.png (%s)" % (name, script), results)
-            compare_pdf(os.path.join(figs, name + ".pdf"), os.path.join(draft, "figs", name + ".pdf"), "%s.pdf (%s)" % (name, script), results)
+            compare_png(os.path.join(figs, name + ".png"), os.path.join(draft, "figs", name + ".png"),
+                        "%s %s.png (%s)" % (FIG_NUMBER[name], name, script), results)
+            compare_pdf(os.path.join(figs, name + ".pdf"), os.path.join(draft, "figs", name + ".pdf"),
+                        "%s %s.pdf (%s)" % (FIG_NUMBER[name], name, script), results)
 
 
 def compare_png(new, draft_png, label, results):
@@ -2543,7 +2609,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="reproduce_out/")
     ap.add_argument("--draft", default=DRAFT, help="the version's folder: its figs/, numbers.md and (unless --texts) texts; default %s" % DRAFT)
-    ap.add_argument("--texts", default=None, help="folder of the assembled manuscript.md and supplement.md (default: --draft)")
+    ap.add_argument("--texts", default=None, help="folder of the assembled manuscript.md and supplement.md (default: <draft>/final/, else --draft)")
     ap.add_argument("--profile", default=None, choices=("submission", "draft93"),
                     help="default: draft93 if --draft is draft 9.3's folder, else submission")
     ap.add_argument("--table-map", default=None,
@@ -2557,10 +2623,11 @@ def main():
     if not (os.path.isdir("code/scout") and os.path.isdir("results") and os.path.isdir(a.draft)):
         sys.exit("run from the workspace root (it must hold code/scout/, results/ and %s)" % a.draft)
     profile = a.profile or ("draft93" if os.path.normpath(a.draft) == os.path.normpath(DRAFT_93) else "submission")
-    texts = a.texts or a.draft
+    texts = a.texts or (os.path.join(a.draft, "final") if profile == "submission"
+                        and os.path.exists(os.path.join(a.draft, "final", "manuscript.md")) else a.draft)
     for d in ("manuscript.md", "supplement.md"):
         if not os.path.exists(os.path.join(texts, d)):
-            sys.exit("%s is not in %s; name the folder of the assembled texts with --texts (before the SI is final: %sbuild_check/)"
+            sys.exit("%s is not in %s; name the folder of the assembled texts with --texts (e.g. %sfinal/)"
                      % (d, texts, DRAFT))
     table_map = parse_table_map(a.table_map)
     try:
