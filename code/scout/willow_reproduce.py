@@ -1076,7 +1076,7 @@ TABLES_DRAFT = [
         ("T̂_mech", [("V2D3", "b9>T_hat_mech"), ("EX", "heldout>Tm>m_X"), ("TMP", "Tm_all_18")]),
         ("D̂_mech", [("V2D3", "b9>D_hat_mech"), ("EX", "heldout>Dm>m_X")]),
         # R4 (draft 8.1, post hoc): the class-scale syndrome fit, matched to D-hat in everything but its objective
-        ("\u015c, class scales", [("R4A", "matched_S_converged>errors>RL_vs_S", "m, %"),
+        ("S\u0302, class scales", [("R4A", "matched_S_converged>errors>RL_vs_S", "m, %"),
                               ("R4A", "matched_S_converged>calibration>S>ML", "R ("),
                               ("R4A", "matched_S_converged>calibration>S>ML>conf", "R_conf"),
                               ("COMPUTED", "r4_S_rconf_se", "", "R_conf"),
@@ -1233,6 +1233,8 @@ def _sub_tables():
     d93 = {(t[0], t[1]): t for t in TABLES_DRAFT}
     t5 = d93[("manuscript", "Table 5.")][3]
     t5 = [("RL with", r[1]) if r[0].startswith("RL with") else r for r in t5]
+    # the submission's Table 3 writes the S-hat of its row with the precomposed letter (U+015C), draft 9.3's with S and U+0302
+    t5 = [("\u015c" + r[0][2:], r[1]) if r[0].startswith("S\u0302") else r for r in t5]
     return [
         ("Table 2.", "manuscript", "Table 2.", [0], [
             ("Libra", [("V2D3", "g3_W5"), ("FR", "decisions>d5_rules>A>g5"),
