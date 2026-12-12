@@ -1,21 +1,42 @@
 #!/usr/bin/env python3
-"""willow_reproduce.py -- the reproducibility entry point of the Willow paper (manuscript v2.0).
+"""willow_reproduce.py -- the reproducibility entry point of the Willow paper (the submitted version; draft 9.3 with --draft).
 
-Run it from the workspace root, the folder that holds code/, results/, notes/, board/ and manuscript/:
+Run it from the workspace root, the folder that holds code/, results/, notes/, board/ and manuscript/ (the deposit's root
+has the same layout; its reproduce.py sets the thread variables and calls this file):
 
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 \
-        nice -n 10 python3 -I -B code/scout/willow_reproduce.py [--out reproduce_out/] [--draft DIR] [--skip L1,L2,...]
+        nice -n 10 python3 -I -B code/scout/willow_reproduce.py [--out reproduce_out/] [--skip L1,L2,...]
+        [--draft DIR] [--texts DIR] [--ledger FILE] [--table-map "ID=Table N.;..."] [--profile submission|draft93]
+
+Defaults: --draft manuscript/willow/submission/ (the folder of the submitted version: its figs/, its numbers.md and, in
+--texts, its manuscript.md and supplement.md); --texts is the folder that holds the two assembled texts (default: --draft;
+before the SI is final, the assembled check build, manuscript/willow/submission/build_check/); --ledger is <draft>/numbers.md.
+--draft manuscript/willow/v2.0_draft/ runs draft 9.3 exactly as before (profile draft93, chosen from the folder's name or
+with --profile).
 
 It runs no decoder. From the stored result files alone it re-derives what the text reports, in four layers:
 
   L1  re-runs scout's eight derivation scripts (code/scout/willow_*.py) on the stored result files and compares
       each new output, key by key, with the stored output in results/scout/ (floats to a relative 1e-9; the keys
-      'made' and 'seconds' and the spelling of input paths are ignored).
-  L2  redraws Figs. 1, 2 and S1 with scout's figure scripts (Fig. 2 from the L1 output) and Figs. 3, 4, S2 and S3
-      with decoder's figures() (code/decoder/analyze_willow.py, imported read-only) from the stored analysis, and
+      'made' and 'seconds' and the spelling of input paths are ignored). Profile submission: also the submission's
+      analysis scripts (code/scout/submission/sub_*.py): the boundary-MPS contraction's posterior at 2,000 and 100,000 draws
+      (sub_d1_posterior.py, three runs: its json, report and every stored draw), the summaries of the draws, the patch
+      clustering, P1's series clustering and Libra against ML under D-hat_mech (the b2_b4, b12, c4 and c9 scripts) and
+      the collection of the new numbers (sub_collect_numbers.py, run on a copy of the paths so that it writes under --out);
+      they draw random numbers from fixed seeds, so every comparison is as exact as the existing ones. The L1 outputs are
+      the inputs of the later scripts and of L3 and L4.
+  L2  profile draft93: redraws Figs. 1, 2 and S1 with scout's figure scripts (Fig. 2 from the L1 output) and Figs. 3, 4, S2
+      and S3 with decoder's figures() (code/decoder/analyze_willow.py, imported read-only) from the stored analysis, and
       compares each with the draft's PNG pixel by pixel and byte by byte (the shared folder's caBX chunk removed).
-  L3  regenerates the numbers of Tables 2-5 (main text) and S7, S8, S20-S22 and S24 (supplement): every number in a table cell must
-      equal, at the precision printed, a value under the result-file keys that the row's specification names.
+      Profile submission: redraws Figs. 1-4 and S1-S5 with code/scout/submission/sub_fig*.py from the stored result files
+      and compares each PNG with <draft>/figs pixel by pixel (decoded pixels, as above) and each PDF through its
+      rendered page (pypdfium2, 150 dpi); the PDFs carry creation times, so their md5 is only recorded.
+  L3  regenerates the numbers of the main text's tables and of the supplement's tables: every number in a table cell must
+      equal, at the precision printed, a value under the result-file keys that the row's specification names. Profile
+      draft93: Tables 2-5 and S7, S8, S20-S22 and S24. Profile submission: Tables 2-4 (draft 9.3's Tables 3, 5 and 2, with
+      the floor column and the posterior rows) and, until the SI editor's renumbering, the supplement's tables as they
+      are in the texts; --table-map renames a specification's table when the numbers change (and says where draft 9.3's
+      Table 4, which moves to the SI, now is; until then it is reported as PENDING).
   L4  checks every number of the ledger (numbers.md) against the file and key that its row cites, in the L1
       outputs (scout's derived files) or in the stored result files (decoder's and reservoir's).
 
@@ -54,6 +75,10 @@ the ends of Table S20's correction intervals in points before the other values o
 V117's (DERIVED_FIRST), where the plain match had met the upper end 0.0374 for the lower end's +0.04 points;
 L4 registers the arithmetic of rows V120-V122, and a computed-value key no longer applies to a row whose id
 continues its digits (V12's values are not V120's).
+Submission (2026-12-12): default draft folder, ledger and texts are the submission's; L1 adds the submission's analysis scripts
+(code/scout/submission/sub_*.py) and L2 its figures (Figs. 1-4, S1-S5; PDFs by rendered page); L3 checks the submission's
+Tables 2-4 and takes a table-number mapping (--table-map, --texts); L4 reads the submission's ledger (draft 9.3's rows unchanged,
+and section 27's rows for the new numbers); footnote marks c and h after a number are ignored; draft 9.3 runs with --draft.
 """
 import argparse
 import csv
@@ -75,7 +100,8 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_
 # The absolute root the scripts were first run from; a script that names it is run with it replaced by "./".
 ORIGINAL_ROOT = "/mnt/project-files/tensor-networks/deep-dives/experimental/"
 W = "results/decoder/willow/"
-DRAFT = "manuscript/willow/v2.0_draft/"
+DRAFT = "manuscript/willow/submission/"
+DRAFT_93 = "manuscript/willow/v2.0_draft/"
 THIS = os.path.abspath(__file__)
 
 # ------------------------------------------------------------------------------------------------ child mode
@@ -196,23 +222,23 @@ def norm_str(s):
 IGNORE_KEYS = {"made", "seconds"}
 
 
-def deep_compare(a, b, path="", diffs=None, stats=None):
+def deep_compare(a, b, path="", diffs=None, stats=None, ignore=()):
     """Compare two JSON trees; floats to rel 1e-9 / abs 1e-12; strings with input paths normalised."""
     if diffs is None:
         diffs, stats = [], {"numbers": 0, "max_rel": 0.0}
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
-            if k in IGNORE_KEYS:
+            if k in IGNORE_KEYS or k in ignore:
                 continue
             if k not in a or k not in b:
                 diffs.append("%s.%s: key only in %s" % (path, k, "stored" if k in a else "regenerated"))
                 continue
-            deep_compare(a[k], b[k], path + "." + str(k), diffs, stats)
+            deep_compare(a[k], b[k], path + "." + str(k), diffs, stats, ignore)
     elif isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             diffs.append("%s: list length %d against %d" % (path, len(a), len(b)))
         for i, (x, y) in enumerate(zip(a, b)):
-            deep_compare(x, y, "%s[%d]" % (path, i), diffs, stats)
+            deep_compare(x, y, "%s[%d]" % (path, i), diffs, stats, ignore)
     elif isinstance(a, bool) or isinstance(b, bool):
         if a != b:
             diffs.append("%s: %r against %r" % (path, a, b))
@@ -241,6 +267,7 @@ NUM_RE = re.compile(r"(?P<sign>[+−-])?(?P<int>\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?P
                     r"(?:\((?P<se>\d+)\))?(?:[eE](?P<epow>[+−-]?\d+))?"
                     r"(?P<exp>\s?×\s?10(?P<pow>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))?")
 STRIP_RES = [re.compile(p) for p in (
+    r"\bSecs?\.\s?\d[\d.]*(?:(?:,|\sand|\s?–)\s?\d[\d.]*)*",                      # "Sec. 4.2", "Secs. 4.4, 5.1"
     r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?",              # dates
     r"\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[–-]\s?\d{1,2}:\d{2}(?::\d{2})?)?\s?Z?",  # times
     r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{6,32}\b…?",          # md5 fragments
@@ -266,7 +293,7 @@ class Tok:
 
 def tokens(text):
     """Numbers in a text cell: Tok with kind 'num', 'se' (the SE of a(b) notation) or 'context'."""
-    t = re.sub("[ᵖᵗˡʷᵃ‡†]", " ", text.replace("\\|", "|"))
+    t = re.sub("[ᵖᵗˡʷᵃᶜʰ‡†]", " ", text.replace("\\|", "|"))
     for r in STRIP_RES:
         t = r.sub(lambda m: " " * len(m.group(0)), t)
     out = []
@@ -381,6 +408,12 @@ KEYMAP = {
     "GRF": ["results/scout/willow_growth_re_final.json"], "OBF": ["results/scout/willow_outside_band_share_final.json"],
     "TMP": ["results/scout/willow_tm_posthoc.json"], "LD": ["results/scout/willow_libra_vs_mlD.json"],
     "CR1": ["results/scout/willow_compute_round1.json"], "V2D3": ["results/scout/revision/willow_v2d3_derived.json"],
+    # scout: the submission's analyses (post hoc, descriptive), regenerated in L1 under the submission profile
+    "SB4": ["results/scout/submission/b2_b4_posterior_summary.json"],
+    "SB12": ["results/scout/submission/b12_patch_cluster.json"],
+    "SC4": ["results/scout/submission/c4_p1_series_cluster.json"],
+    "SC9": ["results/scout/submission/c9_libra_vs_dmech.json"],
+    "SNN": ["results/scout/submission/new_numbers.json", "results/scout/submission/new_numbers.md"],
     # scout: records of earlier states (stored, not regenerated)
     "SD": ["results/scout/willow_derived_d3d5.json"], "GR": ["results/scout/willow_growth_re.json"],
     "OB": ["results/scout/willow_outside_band_share.json"],
@@ -412,6 +445,32 @@ REGEN = [
     ("LD", "code/scout/willow_libra_vs_mlD.py", ["./", "{OUT}"]),
     ("V2D3", "code/scout/willow_v2d3_derived.py", ["./", "{OUT}"]),
 ]
+# L1, submission profile: the submission's analysis scripts (code/scout/submission/). {R} is the regenerated folder,
+# {OUT} the job's main output. 'root' says what the script is given as <experimental-root>: "./" (the stored files) or a
+# folder of links to the L1 outputs (the later scripts read the earlier ones' outputs, and sub_collect_numbers.py writes
+# next to what it reads), made under --out. 'compare' lists (kind, stored file, regenerated file) triples, kind json|npz|md.
+SUBD = "code/scout/submission/"
+SUBR = "results/scout/submission/"
+D1ARGS = ["--res", "results/decoder/willow", "--sel", "results/decoder/willow/revision/d1_mps/extension/selection",
+          "--runs", "results/decoder/willow/revision/d1_mps/extension/runs",
+          "--final-r1", "results/decoder/willow/final_round1/final_round1.json",
+          "--check", "results/decoder/willow/supplementary/nonband_check"]
+SUB_D1 = [("D1A", "draws2000_a0.5", 2000, "0.5"), ("D1B", "draws100000_a0.5", 100000, "0.5"),
+          ("D1C", "draws100000_a1.0", 100000, "1.0")]
+SUB_SCRIPTS = [
+    ("B12", "sub_b12_patch_cluster.py", "b12_patch_cluster.json"),
+    ("C4", "sub_c4_p1_series_cluster.py", "c4_p1_series_cluster.json"),
+    ("C9", "sub_c9_libra_vs_dmech.py", "c9_libra_vs_dmech.json"),
+]
+# L2, submission profile: (script, arguments, files it writes into {FIGS}); each file is compared with <draft>/figs
+SUB_FIGS = [
+    ("sub_fig1_gaps.py", ["./", "{FIGS}/fig1_gaps"], ["fig1_gaps"]),
+    ("sub_fig2_forest_d5.py", ["./", "{FIGS}/fig2_forest_d5"], ["fig2_forest_d5"]),
+    ("sub_fig3_calibration.py", ["./", "{FIGS}/fig3_calibration"], ["fig3_calibration"]),
+    ("sub_fig4_s4_s5.py", ["./", "{FIGS}/"], ["fig4_calibration_vs_accuracy", "figS4_lambda_d3d5", "figS5_decomposition"]),
+    ("sub_figS1_S2_S3.py", ["./", "{FIGS}/"], ["figS1_r10", "figS2_syndrome_ll", "figS3_eps_d3"]),
+]
+
 # L2: figures (draft file, how it is drawn, the regenerated file)
 FIGS = [
     ("fig1_gaps_d3d5.png", "code/scout/fig_willow_gaps.py", ["./", "{FIGS}/fig_willow_gaps_d3d5"], "fig_willow_gaps_d3d5.png"),
@@ -428,11 +487,11 @@ DECODER_FIGS = [("fig3_calibration.png", "fig_willow_calibration.png"),
 class Sources:
     """Loads result files (JSON trees, CSV rows, text numbers) once; scout's keys come from the L1 outputs."""
 
-    def __init__(self, root, regen_dir=None):
+    def __init__(self, root, regen_dir=None, profile="draft93"):
         self.root, self.regen = root, {}
         self.cache, self.leaf_cache, self.missing = {}, {}, set()
         if regen_dir:
-            for key, _s, _a in REGEN:
+            for key in [r[0] for r in REGEN] + (["SB4", "SB12", "SC4", "SC9", "SNN"] if profile == "submission" else []):
                 p = os.path.join(regen_dir, os.path.basename(KEYMAP[key][0]))
                 if os.path.exists(p):
                     self.regen[KEYMAP[key][0]] = p
@@ -942,7 +1001,7 @@ def _s20_row(rule, rd, ext=False):
             ("COMPUTED", "%s_%s|%s" % (ck, rule, rd), "", "posterior median")]
 
 
-TABLES = [
+TABLES_DRAFT = [
     ("manuscript", "Table 2.", [0, 1, 2], [
         ("P1 (PR1", [("SEC", "full_delta_method_inflated")]),
         ("P4 (PR1", [("AM3", "P4_mismatch_cost_d3>pooled")]),
@@ -1013,7 +1072,7 @@ TABLES = [
         ("T̂_mech", [("V2D3", "b9>T_hat_mech"), ("EX", "heldout>Tm>m_X"), ("TMP", "Tm_all_18")]),
         ("D̂_mech", [("V2D3", "b9>D_hat_mech"), ("EX", "heldout>Dm>m_X")]),
         # R4 (draft 8.1, post hoc): the class-scale syndrome fit, matched to D-hat in everything but its objective
-        ("S\u0302, class scales", [("R4A", "matched_S_converged>errors>RL_vs_S", "m, %"),
+        ("\u015c, class scales", [("R4A", "matched_S_converged>errors>RL_vs_S", "m, %"),
                               ("R4A", "matched_S_converged>calibration>S>ML", "R ("),
                               ("R4A", "matched_S_converged>calibration>S>ML>conf", "R_conf"),
                               ("COMPUTED", "r4_S_rconf_se", "", "R_conf"),
@@ -1119,6 +1178,93 @@ TABLES = [
         ("Tesseract", [("A1R2X", "decoders>tesseract")]),
     ]),
 ]
+
+
+# ---- the submission's tables (profile submission). Each entry is (id, document, caption in the text, columns to skip, rows);
+# the id names the specification in --table-map. Main text: Table 2 = draft 9.3's Table 3 with the floor column and the
+# posterior rows (c), Table 3 = its Table 5 without the log-loss column, Table 4 = its Table 2, compact. Supplement: the
+# specifications of draft 9.3's Tables S7, S8, S20-S22 and S24 under their draft 9.3 numbers, until the SI editor's
+# numbering is known (give it with --table-map); draft 9.3's Table 4 (sensitivity), which moves to the SI, has no table
+# number yet and is PENDING until --table-map gives it one.
+_POST = "runs>A|cells|draws100000_a0.5>"
+
+
+def _t2_row(dec, d3=None, d5=None, floor=True):
+    return _t3_row(dec, d3, d5) + ([("A1R2X", "decoders>%s" % dec)] if floor else [])
+
+
+def _sub_tables():
+    d93 = {(t[0], t[1]): t for t in TABLES_DRAFT}
+    t5 = d93[("manuscript", "Table 5.")][3]
+    t5 = [("RL with", r[1]) if r[0].startswith("RL with") else r for r in t5]
+    return [
+        ("Table 2.", "manuscript", "Table 2.", [0], [
+            ("Libra", [("V2D3", "g3_W5"), ("FR", "decisions>d5_rules>A>g5"),
+                       ("FR", "decisions>d5_rules>A>paired_ratio_libra_over_ML_rl"),
+                       ("V2D3", "table3_abs_excess>libra"), ("R3", "decoders>libra>ruleA>table7"),
+                       ("A1R2X", "decoders>libra"), ("SB4", _POST + "g5_with_shot_noise"),
+                       ("SB4", _POST + "lambda_ratio_g3_fixed")]),
+            ("Harmony", _t2_row("harmony")),
+            ("corr. matching", _t2_row("corrmatch")),
+            ("corr. MWPM", _t2_row("corr_mwpm")),
+            ("MWPM", _t2_row("mwpm")),
+            ("Tesseract", _t2_row("tesseract")),
+            ("BeliefMatching", [("FR", "entry7_se>pooled_gaps_W5:d3|beliefmatch.rl vs ML.rl"),
+                                ("V2D3", "table3_abs_excess>beliefmatch")]),
+        ]),
+        ("Table 3.", "manuscript", "Table 3.", [0, 1], t5),
+        ("Table 4.", "manuscript", "Table 4.", [0, 1], [
+            ("P1:", [("SEC", "full_delta_method_inflated")]),
+            ("P4:", [("AM3", "P4_mismatch_cost_d3>pooled")]),
+            ("replication of P1", [("FR", "decisions>d5_rules>A>g5")]),
+            ("$\\Lambda_A/", [("FR", "decisions>d5_rules>A>paired_ratio_libra_over_ML_rl"), ("SB4", _POST + "lambda_ratio_g3_fixed")]),
+            ("ML under SI1000", [("FR", "entry7_se>pooled_gaps:d3|ML.si1000 vs ML.rl")]),
+            ("calibration R", [("AM3", "P3_calibration_ML_rl_d3>pooled")]),
+            ("ML under RL against the NN", [("AM3", "P5_ML_rl_vs_NN>pooled>3")]),
+            ("convergence check", [("K2F", "")]),
+            ("held-out m of the outcome refit", [("F1", "primary_m_D")]),
+            ("matched syndrome refit", [("R4A", "matched_S_converged>errors>RL_vs_S")]),
+        ]),
+    ] + [(t[1], t[0], t[1], t[2], t[3]) for t in TABLES_DRAFT if t[0] == "supplement"] \
+      + [("old Table 4", "supplement", None, d93[("manuscript", "Table 4.")][2], d93[("manuscript", "Table 4.")][3])]
+
+
+def _draft_tables():
+    return [(t[1], t[0], t[1], t[2], t[3]) for t in TABLES_DRAFT]
+
+
+def parse_table_map(text):
+    """'ID=Table N.;ID2=supplement:Table S3.' (or the same, one pair a line, in a file named @FILE) -> {id: (doc or None, caption)}."""
+    if text and text.startswith("@"):
+        text = open(text[1:], encoding="utf-8").read().replace("\n", ";")
+    out = {}
+    for pair in (text or "").split(";"):
+        if not pair.strip():
+            continue
+        k, _, v = pair.partition("=")
+        doc, _, cap = v.strip().rpartition(":")
+        out[k.strip()] = (doc.strip() or None, cap.strip())
+    return out
+
+
+def resolve_tables(profile, table_map):
+    """The specifications to check: (id, document, caption in the text or None, columns to skip, rows)."""
+    out = []
+    for tid, doc, cap, skip, rows in (_sub_tables() if profile == "submission" else _draft_tables()):
+        if tid in table_map:
+            d2, cap = table_map[tid]
+            doc = d2 or doc
+        out.append((tid, doc, cap, skip, rows))
+    return out
+
+
+def col_match(col, colf):
+    """A spec's column filter 'R (' names the column headed 'R (95% CI)' and the one headed 'R'."""
+    return col.startswith(colf) or col == colf.rstrip(" (")
+
+
+def norm_header(h):
+    return h.replace("$R_{\\mathrm{conf}}$", "R_conf").replace("$\\Lambda_A/\\Lambda_{\\mathrm{ML}}$", "Λ_A/Λ_ML")
 
 
 def computed_values(src):
@@ -1231,17 +1377,22 @@ def parse_md_tables(text):
     return out
 
 
-def check_tables(src, draft, results):
+def check_tables(src, texts, results, profile="draft93", table_map=None):
     import numpy as np  # noqa: F401
     comp = computed_values(src)
-    docs = {d: parse_md_tables(open(os.path.join(draft, d + ".md"), encoding="utf-8").read())
+    docs = {d: parse_md_tables(open(os.path.join(texts, d + ".md"), encoding="utf-8").read())
             for d in ("manuscript", "supplement")}
-    for doc, cap, skip, rowspecs in TABLES:
+    for tid, doc, cap, skip, rowspecs in resolve_tables(profile, table_map or {}):
+        if cap is None:
+            results.append(("L3", "PENDING", tid, "no table number yet"))
+            say("PENDING  L3 %s: its table is not in the texts yet; --table-map \"%s=supplement:Table S<n>.\" names it" % (tid, tid))
+            continue
         if cap not in docs[doc]:
             results.append(("L3", "FAIL", cap, "table not found in %s.md" % doc))
             say("FAIL  L3 %s not found in %s.md" % (cap, doc))
             continue
         header, rows = docs[doc][cap]
+        header = [norm_header(h) for h in header]
         used = set()
         for prefix, keys in rowspecs:
             cand_rows = [r for r in rows if r[0].replace("*", "").startswith(prefix) and id(r) not in used]
@@ -1271,7 +1422,7 @@ def check_tables(src, draft, results):
                     colf = spec[3] if spec[0] in SPECIAL and len(spec) > 3 else (spec[2] if spec[0] not in SPECIAL and len(spec) > 2 else None)
                     if spec[0] == "MINMAX":
                         colf = spec[2] if len(spec) > 2 else None
-                    if colf is None or col.startswith(colf):
+                    if colf is None or col_match(col, colf):
                         sel.append(spec)
                 tkey = tuple(sel)
                 if tkey in built:
@@ -1864,6 +2015,65 @@ DERIVED_FIRST = {
 }
 
 
+# Submission, section 27 (rows U1-U33): the levels of the intervals, and the arithmetic of rows U21-U33
+_CELLS = "runs>A|cells|draws100000_a0.5>"
+
+
+def _m_cut(g, key, path):
+    """1 - 1/(1 + m): the share of the errors that a refit with relative change m in the errors removes."""
+    return 1 - 1 / (1 + g.one(key, path))
+
+
+def _u29_ratio(g, printed):
+    g5, g3 = g.one("SDF", "gaps_W5_entry7>libra>g5"), g.one("SDF", "gaps_W5_entry7>libra>g3")
+    return round(100 * g5, 2) / round(100 * g3, 2) if printed else g5 / g3
+
+
+def _u33_ratio(g, printed):
+    """The per-cell g5 interval of the 10^5 draws against the headline's (D1XR rules.A.base.g5.ci95): stored or printed ends."""
+    lo, hi = g.one("SB4", _CELLS + "g5_with_shot_noise>q2.5"), g.one("SB4", _CELLS + "g5_with_shot_noise>q97.5")
+    blo, bhi = g.all("D1XR", "rules>A>base>g5>ci95>*")
+    if printed:
+        lo, hi, blo, bhi = (round(100 * x, 2) for x in (lo, hi, blo, bhi))
+    return (hi - lo) / (bhi - blo)
+
+
+def _holm_libra(g):
+    """Libra's Holm step-down adjusted p over the six decoders' patch-clustered growth p-values (R3, rule A, two-sided t; V9)."""
+    ps = {dec: d["ruleA"]["patch_cluster"]["p_two_sided_t"] for dec, d in g.src.load(KEYMAP["R3"][0])["decoders"].items()
+          if "ruleA" in d and "patch_cluster" in d["ruleA"]}
+    order = sorted(ps, key=ps.get)
+    adj, run = {}, 0.0
+    for i, dec in enumerate(order):
+        run = max(run, min(1.0, (len(order) - i) * ps[dec]))
+        adj[dec] = run
+    return adj["libra"]
+
+
+_LEVEL = ("the interval's level, 97.5% (LEVELS in sub_b2_b4_summary.py)", lambda g: 97.5)
+DERIVED.update({
+    "U1": [_LEVEL],
+    "U5": [_LEVEL],
+    "U13": [("R3 decoders.*.ruleA.patch_cluster.p_two_sided_t: Holm's step-down over the six decoders, Libra's adjusted p", _holm_libra)],
+    "U21": [("AM3 P3_calibration_ML_rl_d3.pooled: n / leaves, the shots per run", lambda g: g.one("AM3", "P3_calibration_ML_rl_d3>pooled>n") / g.one("AM3", "P3_calibration_ML_rl_d3>pooled>leaves")),
+            ("CL3: the ML.rl leaves (runs) at d = 3", lambda g: _cl3(g, False)),
+            ("the runs x the shots per run", lambda g: _cl3(g, False) * g.one("AM3", "P3_calibration_ML_rl_d3>pooled>n") / g.one("AM3", "P3_calibration_ML_rl_d3>pooled>leaves")),
+            ("the same in millions", lambda g: _cl3(g, False) * g.one("AM3", "P3_calibration_ML_rl_d3>pooled>n") / g.one("AM3", "P3_calibration_ML_rl_d3>pooled>leaves") / 1e6)],
+    "U24": [("F1 primary_m_D.pooled.rel: 1 - 1/(1 + m)", lambda g: _m_cut(g, "F1", "primary_m_D>pooled>rel"))],
+    "U26": [("EX heldout.Dm.m_X.rel: 1 - 1/(1 + m)", lambda g: _m_cut(g, "EX", "heldout>Dm>m_X>rel"))],
+    "U29": [("SDF gaps_W5_entry7.libra: g5 / g3", lambda g: _u29_ratio(g, False)),
+            ("the same ratio from g5 and g3 as printed (to 0.01 points)", lambda g: _u29_ratio(g, True))],
+    "U33": [("SB4 g5_with_shot_noise (per cell, 10^5 draws) against D1XR rules.A.base.g5.ci95: the ratio of the widths", lambda g: _u33_ratio(g, False)),
+            ("the same ratio from the ends as printed (to 0.01 points)", lambda g: _u33_ratio(g, True)),
+            ("D1XL labels.A|cells against D1XR rules.A.base.g5.ci95: the plan's ratio (V114)", lambda g: _d1x_width_ratio(g, False))],
+})
+
+
+# submission: U13's 0.058 is Holm's adjusted p for Libra, which V9 (cited for it) also gives; the plain match would meet
+# another stored 0.058 first
+DERIVED_FIRST["U13"] = [("R3 decoders.*.ruleA.patch_cluster.p_two_sided_t: Holm's step-down, Libra's adjusted p", 1.0, _holm_libra)]
+
+
 def derived_first(g, rname, tk):
     """('PASS', detail) when one of DERIVED_FIRST's values for the row (its id exactly) meets the token at its
     scale, else (None, '')."""
@@ -1992,6 +2202,217 @@ def layer1(root, out, results, reads):
     return regen_dir
 
 
+def compare_npz(a_path, b_path):
+    """(differences, number of values) of two npz files: the same arrays, floats to a relative 1e-9, the rest equal."""
+    import numpy as np
+    a, b = np.load(a_path), np.load(b_path)
+    diffs, n = [], 0
+    if sorted(a.files) != sorted(b.files):
+        diffs.append("arrays only in %s: %s" % ("stored" if len(a.files) > len(b.files) else "regenerated",
+                                                sorted(set(a.files) ^ set(b.files))[:5]))
+    for k in sorted(set(a.files) & set(b.files)):
+        x, y = a[k], b[k]
+        n += x.size
+        if x.shape != y.shape or x.dtype != y.dtype:
+            diffs.append("%s: shape/dtype %s %s against %s %s" % (k, x.shape, x.dtype, y.shape, y.dtype))
+        elif x.dtype.kind in "fc":
+            if not np.array_equal(x, y, equal_nan=True):
+                d = np.abs(x - y)
+                ok = (d <= 1e-9 * np.maximum(np.abs(x), np.abs(y))) | (d <= 1e-12) | (np.isnan(x) & np.isnan(y))
+                if not ok.all():
+                    diffs.append("%s: %d of %d values differ" % (k, int((~ok).sum()), x.size))
+        elif not np.array_equal(x, y):
+            diffs.append("%s: values differ" % k)
+    return diffs, n
+
+
+def compare_text(a_path, b_path, skip=lambda ln: False, stop=None):
+    """Lines of two texts that differ, leaving out lines that skip() names and everything from the line that stop() names."""
+    def lines(p):
+        out = []
+        for ln in open(p, encoding="utf-8").read().split("\n"):
+            if stop and stop(ln):
+                break
+            if not skip(ln):
+                out.append(ln)
+        return out
+    x, y = lines(a_path), lines(b_path)
+    num = re.compile(r"[-+]?\d+\.\d+(?:[eE][-+]?\d+)?|[-+]?\d+[eE][-+]?\d+")
+
+    def same(u, v):
+        """Equal as text, with the printed decimals compared to a relative 1e-9 (as the JSON files are)."""
+        if u == v:
+            return True
+        if num.sub("#", u) != num.sub("#", v):
+            return False
+        a, b = [float(t) for t in num.findall(u)], [float(t) for t in num.findall(v)]
+        return len(a) == len(b) and all(p == q or abs(p - q) <= max(1e-9 * max(abs(p), abs(q)), 1e-12) for p, q in zip(a, b))
+    d = ["line %d: %r against %r" % (i + 1, (u or "")[:60], (v or "")[:60]) for i, (u, v) in enumerate(zip(x, y)) if not same(u, v)]
+    if len(x) != len(y):
+        d.append("%d lines against %d" % (len(x), len(y)))
+    return d
+
+
+def link_root(base, links):
+    """A folder at base whose files are links to the given paths ({relative path: source}); returns base with a slash."""
+    import shutil
+    if os.path.isdir(base):
+        shutil.rmtree(base)
+    for rel, src in links.items():
+        dest = os.path.join(base, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        os.symlink(os.path.abspath(src), dest)
+    return base.rstrip("/") + "/"
+
+
+def layer1_submission(root, out, draft, results, reads, regen_dir):
+    """The submission's analysis scripts. Order: the three posterior runs, then the scripts that read their draws, then the
+    collection of the new numbers from the other outputs."""
+    import shutil
+    d1dir = os.path.join(regen_dir, "d1_rerun")
+    os.makedirs(d1dir, exist_ok=True)
+
+    def run(key, script, args, what):
+        rec = os.path.join(out, "records", key + ".json")
+        rc, sec = run_child(["--child", script] + args, rec, os.path.join(out, "logs", key + ".log"), root)
+        reads[key] = rec
+        if rc != 0:
+            results.append(("L1", "FAIL", key, "script exited %d" % rc))
+            say("FAIL  L1 [%s] %s exited %d after %.0f s (log: %s)" % (key, script, rc, sec, os.path.join(out, "logs", key + ".log")))
+        return rc == 0, sec
+
+    def verdict(key, script, what, diffs, n, sec, note=""):
+        if diffs:
+            results.append(("L1", "FAIL", key, "%d differences" % len(diffs)))
+            say("FAIL  L1 [%s] %s: %s: %d differences (first: %s)" % (key, script, what, len(diffs), "; ".join(diffs[:3])))
+        else:
+            results.append(("L1", "PASS", key, "%d numbers" % n))
+            say("PASS  L1 [%s] %s -> %s: %d numbers equal%s (%.0f s)" % (key, script, what, n, note, sec))
+
+    def cmp_json(stored, new, ignore=()):
+        diffs, st = deep_compare(json.load(open(stored)), json.load(open(new)), ignore=set(ignore))
+        return diffs, st["numbers"], st["max_rel"]
+
+    # the posterior at 2,000 and 100,000 draws, Beta(a, a) priors (sub_d1_posterior.py, the patched copy of rev_d1_analyze.py)
+    for key, name, n, a in SUB_D1:
+        sdir, snpz = os.path.join(d1dir, name), os.path.join(d1dir, name + ".npz")
+        ok, sec = run(key, SUBD + "sub_d1_posterior.py", ["--draws", str(n), "--prior-a", a, "--draws-out", snpz] + D1ARGS + ["--out", sdir], name)
+        if not ok:
+            continue
+        stored = SUBR + "d1_rerun/" + name
+        # the stored outputs of the 2,000-draw run were made by an earlier copy of the script (md5 dfacd8cf...), whose only
+        # difference is the md5 in its json and report; the folder realscipy2000 holds the run of today's copy
+        diffs, nn, mr = cmp_json(stored + "/d1_results.json", os.path.join(sdir, "d1_results.json"), ("script_md5",))
+        diffs += ["report: " + d for d in compare_text(stored + "/d1_results.md", os.path.join(sdir, "d1_results.md"),
+                                                       skip=lambda ln: ln.startswith("Made "))]
+        dn, nv = compare_npz(stored + ".npz", snpz)
+        diffs += ["draws: " + d for d in dn]
+        verdict(key, SUBD + "sub_d1_posterior.py", "d1_results.json, report and %d stored draws equal %s (script_md5 left out; largest relative difference %.1e)"
+                % (nv, stored, mr), diffs, nn + nv, sec)
+        if key == "D1A":
+            ref = SUBR + "d1_rerun/realscipy2000/d1_results.json"
+            d2, n2, m2 = cmp_json(ref, os.path.join(sdir, "d1_results.json"))
+            d2 += ["report: " + d for d in compare_text(SUBR + "d1_rerun/realscipy2000/d1_results.md", os.path.join(sdir, "d1_results.md"),
+                                                        skip=lambda ln: ln.startswith("Made "))]
+            verdict(key + "/realscipy2000", SUBD + "sub_d1_posterior.py", "d1_results.json and report equal %s, made by this script (md5 %s; largest relative difference %.1e)"
+                    % (ref, md5_file(SUBD + "sub_d1_posterior.py")[:8], m2), d2, n2, sec)
+
+    # the summaries of the draws: it reads the regenerated draws through a folder of links
+    droot = link_root(os.path.join(out, "links_b2_b4"), {SUBR + "d1_rerun/%s.npz" % name: os.path.join(d1dir, name + ".npz")
+                                                        for _k, name, _n, _a in SUB_D1 if os.path.exists(os.path.join(d1dir, name + ".npz"))})
+    jobs = [("B2B4", "sub_b2_b4_summary.py", "b2_b4_posterior_summary.json", droot)] + [(k, sc, o, "./") for k, sc, o in SUB_SCRIPTS]
+    for key, script, outname, rt in jobs:
+        newf = os.path.join(regen_dir, outname)
+        ok, sec = run(key, SUBD + script, [rt, newf], outname)
+        if not ok:
+            continue
+        diffs, nn, mr = cmp_json(SUBR + outname, newf)
+        if key == "C4":  # its printout is stored too
+            logd = compare_text(SUBR + "c4_log.txt", os.path.join(out, "logs", key + ".log"))
+            diffs += ["printout: " + d for d in logd]
+        verdict(key, SUBD + script, "%s equals %s%s (largest relative difference %.1e)" % (outname, SUBR + outname,
+                " and its printout equals c4_log.txt" if key == "C4" else "", mr), diffs, nn, sec)
+
+    # the collection: reads the four outputs and the figures' md5s, writes next to them; run on links so that it writes under --out
+    figdir = os.path.join(draft, "figs")
+    links = {SUBR + o: os.path.join(regen_dir, o) for _k, _s, o, _r in jobs if os.path.exists(os.path.join(regen_dir, o))}
+    for f in sorted(os.listdir(figdir)):
+        links["manuscript/willow/submission/figs/" + f] = os.path.join(figdir, f)
+    crbase = os.path.join(out, "links_collect")
+    croot = link_root(crbase, links)
+    ok, sec = run("COLLECT", SUBD + "sub_collect_numbers.py", [croot], "new_numbers")
+    if ok:
+        newj, newm = os.path.join(croot, SUBR, "new_numbers.json"), os.path.join(croot, SUBR, "new_numbers.md")
+        diffs, nn, mr = cmp_json(SUBR + "new_numbers.json", newj, ("figures_md5",))
+        diffs += ["table: " + d for d in compare_text(SUBR + "new_numbers.md", newm, stop=lambda ln: ln.startswith("## Figures (md5)"))]
+        verdict("COLLECT", SUBD + "sub_collect_numbers.py", "new_numbers.json (rows) and new_numbers.md (table) equal the stored files", diffs, nn, sec)
+        shutil.copy(newj, os.path.join(regen_dir, "new_numbers.json"))
+        # the figures' md5s: stored against the figure files now in <draft>/figs (a record made before a figure was redrawn is stale)
+        old, new = json.load(open(SUBR + "new_numbers.json"))["figures_md5"], json.load(open(newj))["figures_md5"]
+        stale = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+        if stale:
+            results.append(("L1", "STALE", "COLLECT", "figures_md5 of %d files" % len(stale)))
+            say("STALE L1 [COLLECT] the stored new_numbers.json/.md list md5s for %d of %d figure files that differ from the files now in %s "
+                "(the record is older than the figures; its rows are not affected): %s"
+                % (len(stale), len(set(old) | set(new)), figdir, ", ".join(stale)))
+        else:
+            results.append(("L1", "PASS", "COLLECT/figures", "%d md5s" % len(new)))
+            say("PASS  L1 [COLLECT] the stored figure md5s equal those of the files in %s (%d)" % (figdir, len(new)))
+
+
+def render_pdf(path, dpi=150):
+    import numpy as np
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(path)
+    try:
+        return [np.asarray(pdf[i].render(scale=dpi / 72.0).to_pil().convert("RGB")) for i in range(len(pdf))]
+    finally:
+        pdf.close()
+
+
+def compare_pdf(new, ref, label, results):
+    """A figure's PDF by its rendered pages (the files carry creation times, so their bytes are not compared; md5 recorded)."""
+    import numpy as np
+    if not os.path.exists(new):
+        results.append(("L2", "FAIL", label, "not drawn"))
+        say("FAIL  L2 %s: not drawn" % label)
+        return
+    try:
+        a, b = render_pdf(ref), render_pdf(new)
+    except Exception as e:  # noqa: BLE001 - a missing renderer or a damaged file is a failed check
+        results.append(("L2", "FAIL", label, "pages not rendered: %s" % e))
+        say("FAIL  L2 %s: pages not rendered (%s)" % (label, e))
+        return
+    m_new, m_ref = md5_file(new), md5_file(ref)
+    if len(a) != len(b) or any(x.shape != y.shape for x, y in zip(a, b)):
+        results.append(("L2", "FAIL", label, "pages differ in number or size"))
+        say("FAIL  L2 %s: %d page(s) against the stored %d, or different sizes" % (label, len(b), len(a)))
+        return
+    nd = sum(int(np.any(x != y, axis=2).sum()) for x, y in zip(a, b))
+    if nd == 0:
+        results.append(("L2", "PASS", label, "rendered pages identical"))
+        say("PASS  L2 %s: %d page(s), %dx%d pixels at 150 dpi identical; file md5 %s, the stored file's %s (%s)"
+            % (label, len(a), a[0].shape[1], a[0].shape[0], m_new, m_ref, "bytes identical" if m_new == m_ref else "bytes differ: creation times"))
+    else:
+        results.append(("L2", "FAIL", label, "%d pixels differ" % nd))
+        say("FAIL  L2 %s: %d pixels of the rendered pages differ (md5 %s, the stored file's %s)" % (label, nd, m_new, m_ref))
+
+
+def layer2_submission(root, out, draft, results, reads):
+    figs = os.path.join(out, "figs")
+    os.makedirs(figs, exist_ok=True)
+    for i, (script, args, made) in enumerate(SUB_FIGS):
+        a = [x.replace("{FIGS}", figs) for x in args]
+        rec = os.path.join(out, "records", "subfig%d.json" % i)
+        rc, sec = run_child(["--child", SUBD + script] + a, rec, os.path.join(out, "logs", "subfig%d.log" % i), root)
+        reads["subfig%d" % i] = rec
+        if rc != 0:
+            say("FAIL  L2 %s exited %d (log %s)" % (script, rc, os.path.join(out, "logs", "subfig%d.log" % i)))
+        for name in made:
+            compare_png(os.path.join(figs, name + ".png"), os.path.join(draft, "figs", name + ".png"), "%s.png (%s)" % (name, script), results)
+            compare_pdf(os.path.join(figs, name + ".pdf"), os.path.join(draft, "figs", name + ".pdf"), "%s.pdf (%s)" % (name, script), results)
+
+
 def compare_png(new, draft_png, label, results):
     import numpy as np
     from PIL import Image
@@ -2046,7 +2467,7 @@ def layer2(root, out, draft, regen_dir, results, reads):
 
 # ------------------------------------------------------------------------------------------------ manifest
 
-def write_manifest(root, out, reads, parent_reads, path):
+def write_manifest(root, out, reads, parent_reads, path, draft=DRAFT):
     files, incomplete = {}, []
     for key, rec in reads.items():
         try:
@@ -2063,7 +2484,7 @@ def write_manifest(root, out, reads, parent_reads, path):
     rootabs = os.path.abspath(root)
     outabs = os.path.abspath(out)
     # the published copy of this manifest, which the ledger cites: a manifest cannot list its own md5
-    selfpath = os.path.join(rootabs, DRAFT, "reproduce_inputs.md")
+    selfpath = os.path.join(rootabs, draft, "reproduce_inputs.md")
     rows, unseen = [], []
     for p, users in files.items():
         if not p.startswith(rootabs + "/") or p.startswith(outabs + "/") or p == THIS or p == selfpath:
@@ -2094,7 +2515,7 @@ def write_manifest(root, out, reads, parent_reads, path):
          "draft's figures, its tables and the ledger, and the files they cite). Boards and notes grow by design, so a",
          "later copy of one can differ from the md5 here; the draft's files are those of the draft that was checked;",
          "every result file and every code file must match. The manifest does not list itself: its published copy,",
-         "`%sreproduce_inputs.md`, which the ledger cites, is left out." % DRAFT, "",
+         "`%sreproduce_inputs.md`, which the ledger cites, is left out." % draft, "",
          "## Data, results and texts (%d files, %.1f MB)" % (len(data), sum(r[1] for r in data) / 1e6), "",
          "| path | bytes | md5 | read by |", "|---|---|---|---|"]
     L += ["| `%s` | %d | %s | %s |" % r for r in data]
@@ -2121,7 +2542,13 @@ def write_manifest(root, out, reads, parent_reads, path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="reproduce_out/")
-    ap.add_argument("--draft", default=DRAFT)
+    ap.add_argument("--draft", default=DRAFT, help="the version's folder: its figs/, numbers.md and (unless --texts) texts; default %s" % DRAFT)
+    ap.add_argument("--texts", default=None, help="folder of the assembled manuscript.md and supplement.md (default: --draft)")
+    ap.add_argument("--profile", default=None, choices=("submission", "draft93"),
+                    help="default: draft93 if --draft is draft 9.3's folder, else submission")
+    ap.add_argument("--table-map", default=None,
+                    help="renamed tables for L3: 'ID=Table N.;ID2=supplement:Table S<n>.' or @FILE; IDs are the specifications' "
+                         "(Tables 2.-4., the supplement's draft 9.3 numbers such as 'Table S7.', and 'old Table 4')")
     ap.add_argument("--ledger", default=None, help="default <draft>/numbers.md")
     ap.add_argument("--skip", default="", help="layers to skip, e.g. L1,L2 (L3 and L4 then read the stored outputs)")
     ap.add_argument("--manifest", default=None, help="default <out>/reproduce_inputs.md")
@@ -2129,6 +2556,13 @@ def main():
     root = os.getcwd()
     if not (os.path.isdir("code/scout") and os.path.isdir("results") and os.path.isdir(a.draft)):
         sys.exit("run from the workspace root (it must hold code/scout/, results/ and %s)" % a.draft)
+    profile = a.profile or ("draft93" if os.path.normpath(a.draft) == os.path.normpath(DRAFT_93) else "submission")
+    texts = a.texts or a.draft
+    for d in ("manuscript.md", "supplement.md"):
+        if not os.path.exists(os.path.join(texts, d)):
+            sys.exit("%s is not in %s; name the folder of the assembled texts with --texts (before the SI is final: %sbuild_check/)"
+                     % (d, texts, DRAFT))
+    table_map = parse_table_map(a.table_map)
     try:
         if os.nice(0) < 10:
             os.nice(10 - os.nice(0))
@@ -2150,25 +2584,30 @@ def main():
     sys.addaudithook(hook)
     t0 = time.time()
     results, reads = [], {}
-    say("willow_reproduce.py: root %s, draft %s, out %s, started %s" % (root, a.draft, out,
-                                                                       time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime())))
+    say("willow_reproduce.py: root %s, draft %s (profile %s), texts %s, out %s, started %s"
+        % (root, a.draft, profile, texts, out, time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime())))
     regen_dir = None
     if "L1" not in skip:
-        say("\n== L1: scout's derivation scripts, re-run on the stored result files")
+        say("\n== L1: scout's derivation scripts%s, re-run on the stored result files" % (" and the submission's analysis scripts" if profile == "submission" else ""))
         regen_dir = layer1(root, out, results, reads)
+        if profile == "submission":
+            layer1_submission(root, out, a.draft, results, reads, regen_dir)
     if "L2" not in skip:
         say("\n== L2: figures")
-        layer2(root, out, a.draft, regen_dir, results, reads)
-    src = Sources(root, regen_dir)
+        if profile == "submission":
+            layer2_submission(root, out, a.draft, results, reads)
+        else:
+            layer2(root, out, a.draft, regen_dir, results, reads)
+    src = Sources(root, regen_dir, profile)
     if "L3" not in skip:
-        say("\n== L3: Tables 2-5 (main text) and S7, S8, S20-S22 and S24 (supplement)")
-        check_tables(src, a.draft, results)
+        say("\n== L3: tables of %s%s" % (os.path.join(texts, "manuscript.md"), " and supplement.md"))
+        check_tables(src, texts, results, profile, table_map)
     if "L4" not in skip:
         say("\n== L4: the ledger (%s), row by row" % (a.ledger or os.path.join(a.draft, "numbers.md")))
         check_ledger(src, open(a.ledger or os.path.join(a.draft, "numbers.md"), encoding="utf-8").read(), results)
     # the manifest before the summary, so that an incomplete record of a job's reads counts as a FAIL
     man_path = a.manifest or os.path.join(out, "reproduce_inputs.md")
-    nd, ncode, incomplete = write_manifest(root, out, reads, parent_reads, man_path)
+    nd, ncode, incomplete = write_manifest(root, out, reads, parent_reads, man_path, a.draft)
     why = dict(incomplete)
     for key in reads:
         results.append(("MANIFEST", "FAIL" if key in why else "PASS", key, why.get(key, "record complete")))
